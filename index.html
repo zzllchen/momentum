@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Momentum</title>
+    <meta name="description" content="Daily tasks, habits, goals, revenue and the road to RM100M — in one fast place." />
+    <meta name="theme-color" content="#f6f6f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c0c0f" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Momentum" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <script>
+      // Apply the saved theme before first paint (avoids a light flash in dark mode).
+      try {
+        var t = localStorage.getItem('momentum:theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    </script>
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <a href="#view" class="sr-only">Skip to content</a>
+    <div class="app">
+      <aside class="sidebar" id="sidebar" aria-label="Navigation"></aside>
+      <main class="main">
+        <div id="view" class="view" tabindex="-1"></div>
+      </main>
+      <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
+    </div>
+    <div id="sheet-root"></div>
+    <div id="dialog-root"></div>
+    <div id="toast-root" aria-live="polite" role="status"></div>
+    <noscript><p style="padding:24px;font-family:system-ui">Momentum needs JavaScript turned on.</p></noscript>
+
+    <script src="js/util.js"></script>
+    <script src="js/icons.js"></script>
+    <script src="js/parse.js"></script>
+    <script src="js/sample.js"></script>
+    <script src="js/store.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/charts.js"></script>
+    <script src="js/views/tasks.js"></script>
+    <script src="js/views/overview.js"></script>
+    <script src="js/views/goals.js"></script>
+    <script src="js/views/revenue.js"></script>
+    <script src="js/views/roadmap.js"></script>
+    <script src="js/views/settings.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>
