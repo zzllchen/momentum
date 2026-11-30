@@ -1,7 +1,8 @@
 /*
  * Momentum service worker — makes the app open instantly and work offline.
  * Strategy: serve from cache first, refresh the cache in the background
- * (stale-while-revalidate). Bump VERSION whenever you ship changes.
+ * (stale-while-revalidate). `npm run build` stamps VERSION automatically for Cloudflare;
+ * bump it by hand only if you publish straight from this folder (GitHub Pages).
  * On localhost it goes network-first so edits show up on a normal reload.
  */
 const VERSION = 'momentum-v1';
@@ -15,6 +16,7 @@ const ASSETS = [
   'js/parse.js',
   'js/sample.js',
   'js/store.js',
+  'js/sync.js',
   'js/ui.js',
   'js/charts.js',
   'js/views/tasks.js',
@@ -46,7 +48,9 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  // Sync and sign-in always go to the network — never cached.
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
   const isPage = req.mode === 'navigate';
   const key = isPage ? 'index.html' : req;
 

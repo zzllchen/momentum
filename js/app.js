@@ -79,7 +79,7 @@
       </nav>
       ${rm.current ? `<a class="side-mini" href="#/roadmap"><div class="lbl">Next milestone</div><div class="val"><span>${U.esc(rm.current.title)}</span><span>${Math.floor(rm.current.pct)}%</span></div>${M.h.bar(rm.current.pct, 'side-rm', { cls: 'thin', label: 'Next milestone progress' })}</a>` : ''}
       <div class="sidebar-foot">
-        <span class="save-state${S.saveError ? ' error' : ''}" title="${S.saveError ? 'Could not save — storage may be full or blocked' : 'Everything is saved in this browser'}"><i></i>${S.saveError ? 'Not saved' : 'Saved locally'}</span>
+        ${syncBadge()}
         <button class="icon-btn" data-act="cycle-theme" aria-label="Theme: ${theme}" title="Theme: ${theme}">${M.icon(theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor')}</button>
         <button class="icon-btn" data-act="open-settings" aria-label="Settings" title="Settings & backup">${M.icon('settings')}</button>
       </div>`;
@@ -89,6 +89,18 @@
       const badge = id === 'today' && todayN ? `<span class="badge${overdue ? '' : ' neutral'}">${todayN}</span>` : '';
       return `<a class="tab${active ? ' active' : ''}" href="#/${id}"${active ? ' aria-current="page"' : ''}>${M.icon(icon)}<span>${label}</span>${badge}</a>`;
     }).join('');
+  }
+
+  function syncBadge() {
+    const l = M.sync.label();
+    return `<button class="save-state ${l.cls}" data-act="open-settings" title="${U.esc(l.title)}"><i></i>${U.esc(l.text)}</button>`;
+  }
+  /** Update only the status indicators (never re-render the screen mid-drag just for a sync tick). */
+  function updateSyncBadge() {
+    const el = document.querySelector('#sidebar .save-state');
+    if (el) el.outerHTML = syncBadge();
+    document.documentElement.dataset.sync = M.sync.label().cls;
+    if (M.sheet.id === 'settings') M.sheet.refresh();
   }
 
   function boot() {
@@ -116,6 +128,8 @@
     setInterval(dayCheck, 60000);
 
     M.app.render(true);
+    M.sync.onChange(updateSyncBadge);
+    M.sync.init();
 
     if (S.state.meta.sample && !S.state.meta.welcomed) {
       S.state.meta.welcomed = true;

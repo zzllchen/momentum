@@ -80,7 +80,7 @@
           a('Internal controls & risk management framework'),
         ]),
       },
-    ].map((m, i) => Object.assign({ id: U.uid(), order: i, createdAt: U.now(), updatedAt: U.now() }, m));
+    ].map((m, i) => Object.assign({ id: 'rm-' + ['1m', '5m', '10m', '50m', '100m', 'ipo'][i], order: i, createdAt: U.now(), updatedAt: U.now() }, m)); // fixed ids so two devices never duplicate the template
   }
 
   function create() {

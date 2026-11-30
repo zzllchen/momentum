@@ -1,0 +1,13 @@
+name = "momentum"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-06-01"
+
+# Your sync database. database_id is filled in once it's created on your Cloudflare account
+# (npx wrangler d1 create momentum).
+[[d1_databases]]
+binding = "DB"
+database_name = "momentum"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# SESSION_SECRET and SETUP_CODE are set as secrets on Cloudflare (not in this file).

@@ -3421,3 +3421,63 @@ button.week-day:disabled {
     display: none;
   }
 }
+
+/* ---------------- Sync status ---------------- */
+button.save-state {
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  margin-left: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+button.save-state:hover {
+  background: var(--surface-2);
+}
+.save-state.busy i,
+.dot.busy {
+  background: var(--accent);
+  animation: blink 1s ease-in-out infinite;
+}
+.save-state.warn i,
+.dot.warn {
+  background: var(--warn-mark);
+}
+.save-state.idle i,
+.dot.idle {
+  background: var(--text-4);
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--good-mark);
+}
+.dot.error {
+  background: var(--bad-mark);
+}
+/* Phones have no sidebar: flag sync problems with a dot on the Settings button. */
+html[data-sync='warn'] .icon-btn[data-act='open-settings'] {
+  position: relative;
+}
+html[data-sync='warn'] .icon-btn[data-act='open-settings']::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn-mark);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+@keyframes blink {
+  50% {
+    opacity: 0.35;
+  }
+}

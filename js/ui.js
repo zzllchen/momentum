@@ -110,10 +110,12 @@
             <button type="button" class="btn ${o.danger ? 'btn-danger' : 'btn-primary'}" data-r="1">${U.esc(o.confirm || 'Confirm')}</button>
           </div>
         </div>`;
+      // Closing without choosing returns `o.dismiss` (false unless the caller asks for something else).
+      const dismissed = 'dismiss' in o ? o.dismiss : false;
       const onKey = (e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
-          done(false);
+          done(dismissed);
         }
       };
       const done = (v) => {
@@ -122,7 +124,7 @@
         resolve(v);
       };
       root.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => done(b.dataset.r === '1')));
-      root.querySelector('.dialog-backdrop').onclick = () => done(false);
+      root.querySelector('.dialog-backdrop').onclick = () => done(dismissed);
       document.addEventListener('keydown', onKey, true);
       root.querySelector('[data-r="1"]').focus();
     });

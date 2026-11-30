@@ -6,7 +6,49 @@
   const S = M.store;
   const esc = U.esc;
 
-  M.openSettings = () => M.sheet.open({ id: 'settings', label: 'Settings', render: settingsSheet });
+  M.openSettings = () => {
+    M.ui.syncDevices = null;
+    M.sheet.open({ id: 'settings', label: 'Settings', render: settingsSheet });
+    M.sync.status().then(loadDevices);
+  };
+  function loadDevices() {
+    if (!M.sync.server || !M.sync.server.signedIn) return M.sheet.id === 'settings' && M.sheet.refresh();
+    return M.sync.devices().then((d) => {
+      M.ui.syncDevices = d;
+      if (M.sheet.id === 'settings') M.sheet.refresh();
+    });
+  }
+
+  function syncSection() {
+    const Y = M.sync;
+    const srv = Y.server;
+    const st = Y.state;
+    const busy = M.ui.syncBusy;
+    const wrap = (inner) => `<div class="sheet-section"><h3>Sync across devices</h3>${inner}</div>`;
+    const note = (title, text) => `<div class="setting-row"><div class="lbl"><b>${title}</b><span>${text}</span></div></div>`;
+    if (!srv) return wrap(note('Checking…', 'Looking for your sync server'));
+    if (!srv.available) return wrap(note(`${M.icon('database')} Not available at this address`, 'Sync works when you open Momentum from its Cloudflare address. Until then, use Export and Restore to move data between devices.'));
+    if (!srv.ready) return wrap(note('Server not set up yet', 'The sync server is missing its secrets (SESSION_SECRET and SETUP_CODE).'));
+    if (!srv.signedIn) {
+      if (!Y.supported()) return wrap(note('Passkeys not supported here', 'Use Safari on iPhone, or Chrome or Edge on Android and Windows.'));
+      return wrap(`
+        ${srv.hasPasskeys ? `<div class="setting-row"><div class="lbl"><b>Sign in</b><span>Use this device’s passkey — Face ID, fingerprint or Windows Hello</span></div><button class="btn btn-sm btn-primary" data-act="sync-signin" ${busy ? 'disabled' : ''}>${busy === 'signin' ? 'Waiting…' : 'Sign in'}</button></div>` : ''}
+        <form class="setting-row" data-submit="sync-setup" autocomplete="off">
+          <label class="lbl" for="sync-code"><b>${srv.hasPasskeys ? 'New device?' : 'Turn on sync'}</b><span>${srv.hasPasskeys ? 'Enter your setup code to add this device' : 'Enter your setup code to create a passkey for this device'}</span></label>
+          <div class="add-row"><input class="input" id="sync-code" name="code" type="password" placeholder="Setup code" style="width:130px" data-keep-value><button class="btn btn-sm" type="submit" ${busy ? 'disabled' : ''}>${busy === 'setup' ? 'Waiting…' : 'Set up'}</button></div>
+        </form>
+        ${st.message ? `<p class="muted small" style="margin:6px 0 0">${esc(st.message)}</p>` : ''}`);
+    }
+    const lab = Y.label();
+    const devices = M.ui.syncDevices;
+    return wrap(`
+      <div class="setting-row"><div class="lbl"><b><i class="dot ${lab.cls}"></i>${lab.text}</b><span>${st.status === 'ok' && st.at ? `Last synced ${Y.ago(st.at)}` : esc(st.message || lab.title)}</span></div>
+        ${st.status === 'paused' ? '<button class="btn btn-sm btn-primary" data-act="sync-choose">Choose</button>' : `<button class="btn btn-sm" data-act="sync-now" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`}</div>
+      ${devices
+        ? devices.map((d) => `<div class="setting-row"><div class="lbl"><b>${esc(d.name || 'Device')}</b><span>Added ${esc(U.fmtDate(U.key(new Date(d.createdAt)), { weekday: false }))} · last used ${d.lastUsed ? Y.ago(d.lastUsed) : 'never'}</span></div><button class="icon-btn sm" data-act="sync-device-remove" data-id="${esc(d.id)}" data-name="${esc(d.name || 'this device')}" aria-label="Remove passkey ${esc(d.name || '')}">${M.icon('trash')}</button></div>`).join('')
+        : note('Devices', 'Loading…')}
+      <div class="setting-row"><div class="lbl"><b>Sign out here</b><span>Your data stays on this device; it stops syncing until you sign in again</span></div><button class="btn btn-sm btn-ghost" data-act="sync-signout">Sign out</button></div>`);
+  }
 
   function settingsSheet() {
     const st = S.state;
@@ -26,6 +68,8 @@
           <div class="segmented sm" role="group" aria-label="Theme">${themes.map(([v, ic, l]) => `<button class="${theme === v ? 'on' : ''}" data-act="set-theme" data-v="${v}" aria-pressed="${theme === v}">${M.icon(ic)}<span class="only-desktop">${l}</span><span class="sr-only only-mobile">${l}</span></button>`).join('')}</div>
         </div>
       </div>
+
+      ${syncSection()}
 
       <div class="sheet-section"><h3>Personal</h3>
         <div class="setting-row"><label class="lbl" for="set-name"><b>Your name</b><span>Used in the greeting</span></label><input class="input" id="set-name" value="${esc(st.settings.name)}" data-change="setting" data-field="name" autocomplete="given-name"></div>
@@ -95,7 +139,45 @@
     reader.readAsText(file);
   };
 
+  async function busyWhile(kind, fn) {
+    M.ui.syncBusy = kind;
+    M.sheet.refresh();
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      M.toast(e.message || 'Something went wrong');
+      return false;
+    } finally {
+      M.ui.syncBusy = null;
+      await loadDevices();
+    }
+  }
+  M.on.submit['sync-setup'] = (form) => {
+    const code = form.code.value.trim();
+    if (!code) return M.toast('Enter your setup code first');
+    busyWhile('setup', () => M.sync.registerDevice(code)).then((ok) => {
+      const input = document.getElementById('sync-code');
+      if (input) input.value = '';
+      if (ok) M.toast('This device is set up for sync');
+    });
+  };
+
   Object.assign(M.on.click, {
+    'sync-signin': () => busyWhile('signin', () => M.sync.signIn()),
+    'sync-now': () => M.sync.syncNow(),
+    'sync-choose': () => M.sync.firstSync(),
+    'sync-signout': async () => {
+      const ok = await M.confirm({ title: 'Sign out on this device?', message: 'Your data stays on this device. It stops syncing until you sign in again.', confirm: 'Sign out' });
+      if (ok) await M.sync.signOut();
+      loadDevices();
+    },
+    'sync-device-remove': async (el) => {
+      const ok = await M.confirm({ title: `Remove ${el.dataset.name}?`, message: 'That device will need your setup code to sync again.', confirm: 'Remove', danger: true });
+      if (!ok) return;
+      await M.sync.removeDevice(el.dataset.id).catch((e) => M.toast(e.message));
+      loadDevices();
+    },
     'open-settings': () => M.openSettings(),
     'set-theme': (el) => {
       S.setSettings({ theme: el.dataset.v });

@@ -80,8 +80,9 @@
     tasks: [],
     habits: [],
     goals: [],
-    revenue: { targets: {}, entries: [] },
+    revenue: { targets: {}, targetsAt: {}, entries: [] },
     roadmap: [],
+    tombstones: [], // { t, id, at } — remembers deletions so they reach your other devices
   });
 
   function migrate(d) {
@@ -89,10 +90,14 @@
     d.schemaVersion = d.schemaVersion || SCHEMA;
     d.meta = Object.assign(base.meta, d.meta);
     d.settings = Object.assign(base.settings, d.settings);
-    ['tasks', 'habits', 'goals', 'roadmap'].forEach((k) => {
+    ['tasks', 'habits', 'goals', 'roadmap', 'tombstones'].forEach((k) => {
       if (!Array.isArray(d[k])) d[k] = [];
     });
-    d.revenue = Object.assign({ targets: {}, entries: [] }, d.revenue);
+    d.revenue = Object.assign({ targets: {}, targetsAt: {}, entries: [] }, d.revenue);
+    if (!d.revenue.targetsAt) d.revenue.targetsAt = {};
+    // Forget deletions older than a year.
+    const cutoff = Date.now() - 365 * 864e5;
+    d.tombstones = d.tombstones.filter((tb) => tb && tb.t && tb.id && (Date.parse(tb.at) || 0) > cutoff);
     d.tasks.forEach((t) => {
       t.tags = Array.isArray(t.tags) ? t.tags : [];
       t.priority = t.priority || 4;
@@ -118,19 +123,156 @@
     S.state = migrate(saved && S.isValid(saved) ? saved : M.sample.create());
     if (!saved) S.flush();
   };
+  /* ---------- Sync bookkeeping ---------- */
+  const COLS = {
+    tasks: (s) => s.tasks,
+    habits: (s) => s.habits,
+    goals: (s) => s.goals,
+    roadmap: (s) => s.roadmap,
+    entries: (s) => s.revenue.entries,
+  };
+  const SYNCED_SETTINGS = ['name', 'currency', 'roadmapBasis']; // theme stays per device
+  const ms = (iso) => Date.parse(iso) || 0;
+  const iso = (n) => new Date(n).toISOString();
+  function bury(state, t, id, at) {
+    const tb = state.tombstones.find((x) => x.t === t && x.id === id);
+    if (tb) tb.at = at;
+    else state.tombstones.push({ t, id, at });
+  }
+  /**
+   * Replacing data wholesale (Undo, import, start fresh, sample data) must still sync correctly:
+   * anything that differs from before is re-stamped "now", anything that disappeared is recorded as deleted.
+   */
+  function reconcile(prev, next) {
+    const now = U.now();
+    next.tombstones = (prev.tombstones || []).slice();
+    Object.entries(COLS).forEach(([t, get]) => {
+      const before = new Map(get(prev).map((x) => [x.id, JSON.stringify(x)]));
+      const present = new Set();
+      get(next).forEach((x) => {
+        present.add(x.id);
+        if (before.get(x.id) !== JSON.stringify(x)) x.updatedAt = now;
+      });
+      before.forEach((_, id) => !present.has(id) && bury(next, t, id, now));
+      next.tombstones = next.tombstones.filter((tb) => !(tb.t === t && present.has(tb.id)));
+    });
+    const changed = SYNCED_SETTINGS.some((k) => prev.settings[k] !== next.settings[k]);
+    next.settings.updatedAt = changed ? now : prev.settings.updatedAt;
+    const years = new Set([...Object.keys(prev.revenue.targets), ...Object.keys(next.revenue.targets)]);
+    years.forEach((y) => {
+      const a = Number(prev.revenue.targets[y]) || 0;
+      const b = Number(next.revenue.targets[y]) || 0;
+      next.revenue.targetsAt[y] = a !== b ? now : prev.revenue.targetsAt[y];
+      if (!next.revenue.targetsAt[y]) delete next.revenue.targetsAt[y];
+    });
+    return next;
+  }
+
   S.replace = (data) => {
-    S.state = migrate(data);
+    S.state = reconcile(S.state, migrate(data));
     S.flush();
     notify();
   };
   S.snapshot = () => JSON.stringify(S.state);
   S.restore = (snap) => {
-    S.state = migrate(JSON.parse(snap));
+    S.state = reconcile(S.state, migrate(JSON.parse(snap)));
     S.commit();
   };
   S.setSettings = (patch) => {
+    if (SYNCED_SETTINGS.some((k) => k in patch && patch[k] !== S.state.settings[k])) S.state.settings.updatedAt = U.now();
     Object.assign(S.state.settings, patch);
     S.commit();
+  };
+  S.hasData = () => Object.values(COLS).some((get) => get(S.state).length > 0);
+
+  /** Everything changed after `sinceMs`, in the server's format. Unstamped settings/targets count as "oldest" (1). */
+  S.syncCollect = (sinceMs) => {
+    const out = [];
+    Object.entries(COLS).forEach(([t, get]) =>
+      get(S.state).forEach((x) => {
+        const u = ms(x.updatedAt) || 1;
+        if (u > sinceMs) out.push({ t, id: x.id, data: x, updatedAt: u, deleted: 0 });
+      })
+    );
+    S.state.tombstones.forEach((tb) => {
+      const u = ms(tb.at);
+      if (u > sinceMs) out.push({ t: tb.t, id: tb.id, data: {}, updatedAt: u, deleted: 1 });
+    });
+    const st = S.state.settings;
+    const su = ms(st.updatedAt) || 1;
+    if (su > sinceMs) out.push({ t: 'kv', id: 'settings', data: Object.fromEntries(SYNCED_SETTINGS.map((k) => [k, st[k]])), updatedAt: su, deleted: 0 });
+    Object.keys(S.state.revenue.targets).forEach((y) => {
+      const u = ms(S.state.revenue.targetsAt[y]) || 1;
+      if (u > sinceMs) out.push({ t: 'kv', id: `target:${y}`, data: { amount: Number(S.state.revenue.targets[y]) || 0 }, updatedAt: u, deleted: 0 });
+    });
+    return out;
+  };
+
+  /** Apply changes from the server: for each record the newest version wins. Returns how many were applied. */
+  S.syncApply = (changes) => {
+    let n = 0;
+    (changes || []).forEach((c) => {
+      const when = Number(c.updatedAt) || 0;
+      if (c.t === 'kv') {
+        n += applyKv(c, when);
+        return;
+      }
+      const get = COLS[c.t];
+      if (!get || typeof c.id !== 'string') return;
+      const arr = get(S.state);
+      const i = arr.findIndex((x) => x.id === c.id);
+      const tb = S.state.tombstones.find((x) => x.t === c.t && x.id === c.id);
+      const local = Math.max(i >= 0 ? ms(arr[i].updatedAt) : 0, tb ? ms(tb.at) : 0);
+      if (local >= when) return;
+      if (c.deleted) {
+        if (i >= 0) arr.splice(i, 1);
+        bury(S.state, c.t, c.id, iso(when));
+      } else {
+        const item = Object.assign({}, c.data, { id: c.id, updatedAt: iso(when) });
+        if (i >= 0) arr[i] = item;
+        else arr.push(item);
+        if (tb) S.state.tombstones = S.state.tombstones.filter((x) => x !== tb);
+      }
+      n++;
+    });
+    if (n) {
+      S.state = migrate(S.state);
+      S.applyingRemote = true;
+      try {
+        S.commit();
+      } finally {
+        S.applyingRemote = false;
+      }
+    }
+    return n;
+  };
+  function applyKv(c, when) {
+    if (c.id === 'settings') {
+      if (ms(S.state.settings.updatedAt) >= when) return 0;
+      SYNCED_SETTINGS.forEach((k) => c.data && c.data[k] != null && (S.state.settings[k] = c.data[k]));
+      S.state.settings.updatedAt = iso(when);
+      return 1;
+    }
+    const m = /^target:(\d{4})$/.exec(c.id);
+    if (!m) return 0;
+    const r = S.state.revenue;
+    if (ms(r.targetsAt[m[1]]) >= when) return 0;
+    if (c.deleted) delete r.targets[m[1]];
+    else r.targets[m[1]] = Number(c.data && c.data.amount) || 0;
+    r.targetsAt[m[1]] = iso(when);
+    return 1;
+  }
+  /** First sign-in on a device that should take the synced data instead of its own. */
+  S.adoptRemote = (changes) => {
+    const keep = { settings: S.state.settings, meta: S.state.meta };
+    const fresh = S.defaults();
+    fresh.settings = Object.assign({}, keep.settings, { updatedAt: undefined });
+    fresh.meta = Object.assign({}, keep.meta, { sample: false });
+    Object.keys(fresh.revenue.targets).forEach((y) => delete fresh.revenue.targets[y]);
+    S.state = fresh;
+    S.syncApply(changes);
+    S.flush();
+    notify();
   };
 
   const stamp = (o) => {
@@ -212,6 +354,7 @@
   };
   T.remove = (id) => {
     S.state.tasks = S.state.tasks.filter((t) => t.id !== id);
+    bury(S.state, 'tasks', id, U.now());
     S.commit();
   };
   T.moveTo = (ids, due) => {
@@ -225,11 +368,13 @@
   T.reorder = (ids) => {
     ids.forEach((id, i) => {
       const t = T.get(id);
-      if (t) t.order = i;
+      if (t && t.order !== i) stamp(Object.assign(t, { order: i }));
     });
     S.commit();
   };
   T.clearCompleted = () => {
+    const now = U.now();
+    S.state.tasks.filter((t) => t.done).forEach((t) => bury(S.state, 'tasks', t.id, now));
     S.state.tasks = S.state.tasks.filter((t) => !t.done);
     S.commit();
   };
@@ -300,6 +445,7 @@
   };
   H.remove = (id) => {
     S.state.habits = S.state.habits.filter((h) => h.id !== id);
+    bury(S.state, 'habits', id, U.now());
     S.commit();
   };
   H.move = (id, dir) => {
@@ -308,7 +454,7 @@
     const j = i + dir;
     if (i < 0 || j < 0 || j >= list.length) return;
     [list[i], list[j]] = [list[j], list[i]];
-    list.forEach((h, idx) => (h.order = idx));
+    list.forEach((h, idx) => h.order !== idx && stamp(Object.assign(h, { order: idx })));
     S.commit();
   };
 
@@ -386,8 +532,9 @@
   };
   G.remove = (id) => {
     S.state.goals = S.state.goals.filter((g) => g.id !== id);
+    bury(S.state, 'goals', id, U.now());
     S.state.tasks.forEach((t) => {
-      if (t.goalId === id) t.goalId = null;
+      if (t.goalId === id) stamp(Object.assign(t, { goalId: null }));
     });
     S.commit();
   };
@@ -428,6 +575,7 @@
   R.target = (y) => Number(S.state.revenue.targets[y]) || 0;
   R.setTarget = (y, v) => {
     S.state.revenue.targets[y] = Math.max(0, Math.round(v));
+    S.state.revenue.targetsAt[y] = U.now();
     S.commit();
   };
   R.entries = (y) =>
@@ -462,6 +610,7 @@
   };
   R.removeEntry = (id) => {
     S.state.revenue.entries = S.state.revenue.entries.filter((e) => e.id !== id);
+    bury(S.state, 'entries', id, U.now());
     S.commit();
   };
   /** Editing a month total records the difference as an adjustment entry, so history stays intact. */
@@ -547,6 +696,7 @@
   };
   RM.remove = (id) => {
     S.state.roadmap = S.state.roadmap.filter((m) => m.id !== id);
+    bury(S.state, 'roadmap', id, U.now());
     S.commit();
   };
   RM.addAction = (id, text) => {
